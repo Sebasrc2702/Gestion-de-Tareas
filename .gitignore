@@ -1,0 +1,8 @@
+.env
+*.apk
+*.aab
+backend/bin/
+app/build/
+app/.dart_tool/
+.idea/
+.vscode/
