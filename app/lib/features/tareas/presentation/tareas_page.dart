@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../../theme/app_theme.dart';
 import '../data/tareas_api.dart';
@@ -4162,6 +4163,10 @@ class _NuevaTareaDialogState extends State<_NuevaTareaDialog> {
 
   Process? _procesoGrabacion;
   String? _archivoGrabacionActual;
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _speechInicializado = false;
+
+  bool get _esMovilNativo => Platform.isAndroid || Platform.isIOS;
 
   @override
   void initState() {
@@ -4173,6 +4178,9 @@ class _NuevaTareaDialogState extends State<_NuevaTareaDialog> {
   @override
   void dispose() {
     _detenerProcesoSilencioso();
+    if (_esMovilNativo && _grabando) {
+      _speech.stop();
+    }
     _tituloController.dispose();
     _descripcionController.dispose();
     _capturaController.dispose();
@@ -4181,11 +4189,20 @@ class _NuevaTareaDialogState extends State<_NuevaTareaDialog> {
   }
 
   Future<void> _detectarHerramientaAudio() async {
+    if (_esMovilNativo) {
+      if (mounted) {
+        setState(() {
+          _estadoAudio = 'Dictado por voz listo (toca Grabar voz para hablar).';
+        });
+      }
+      return;
+    }
+
     if (!Platform.isLinux) {
       if (mounted) {
         setState(() {
           _estadoAudio =
-              'Grabación directa disponible en Linux Desktop. Puedes usar texto o cargar un archivo de audio.';
+              'Grabación directa disponible en Android y Linux Desktop. Puedes usar texto o cargar un archivo de audio.';
         });
       }
       return;
@@ -4231,6 +4248,11 @@ class _NuevaTareaDialogState extends State<_NuevaTareaDialog> {
   }
 
   Future<void> _toggleGrabacion() async {
+    if (_esMovilNativo) {
+      await _toggleDictadoMovil();
+      return;
+    }
+
     if (_grabando) {
       await _detenerYTranscribir();
       return;
@@ -4266,6 +4288,96 @@ class _NuevaTareaDialogState extends State<_NuevaTareaDialog> {
       setState(() {
         _avisoVoz =
             'No se pudo iniciar la grabación ($e). Puedes usar captura por texto.';
+      });
+    }
+  }
+
+  Future<void> _toggleDictadoMovil() async {
+    if (_grabando) {
+      await _speech.stop();
+      if (!mounted) return;
+      setState(() {
+        _grabando = false;
+        _estadoAudio = 'Dictado detenido.';
+      });
+      if (_capturaController.text.trim().isNotEmpty) {
+        await _interpretarTexto();
+      }
+      return;
+    }
+
+    setState(() {
+      _error = null;
+      _avisoVoz = null;
+      _estadoAudio = 'Solicitando permiso de micrófono...';
+    });
+
+    try {
+      if (!_speechInicializado) {
+        _speechInicializado = await _speech.initialize(
+          onStatus: (status) {
+            if (!mounted) return;
+            if ((status == 'done' || status == 'notListening') && _grabando) {
+              setState(() {
+                _grabando = false;
+                _estadoAudio = 'Dictado finalizado.';
+              });
+            }
+          },
+          onError: (err) {
+            if (!mounted) return;
+            setState(() {
+              _grabando = false;
+              _avisoVoz =
+                  'No se pudo reconocer la voz (${err.errorMsg}). Puedes editar el texto e interpretar manualmente.';
+              _estadoAudio = null;
+            });
+          },
+        );
+      }
+
+      if (!mounted) return;
+      if (!_speechInicializado) {
+        setState(() {
+          _avisoVoz =
+              'Permiso de micrófono denegado o reconocimiento de voz no disponible en este dispositivo. Puedes usar captura por texto.';
+          _estadoAudio = null;
+        });
+        return;
+      }
+
+      setState(() {
+        _grabando = true;
+        _estadoAudio = 'Escuchando... habla ahora y toca Detener al terminar.';
+      });
+
+      await _speech.listen(
+        listenOptions: stt.SpeechListenOptions(
+          localeId: 'es_ES',
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 4),
+        ),
+        onResult: (result) {
+          if (!mounted) return;
+          setState(() {
+            _capturaController.text = result.recognizedWords;
+          });
+          if (result.finalResult && result.recognizedWords.trim().isNotEmpty) {
+            setState(() {
+              _grabando = false;
+              _estadoAudio = 'Dictado capturado. Interpretando...';
+            });
+            _interpretarTexto();
+          }
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _grabando = false;
+        _avisoVoz =
+            'No se pudo iniciar el micrófono ($e). Puedes usar captura por texto.';
+        _estadoAudio = null;
       });
     }
   }
