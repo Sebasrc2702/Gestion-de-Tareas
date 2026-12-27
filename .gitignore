@@ -1,4 +1,6 @@
 .env
+backend/.env
+backend/.env.example
 *.apk
 *.aab
 backend/bin/
